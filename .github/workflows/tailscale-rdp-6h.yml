@@ -1,0 +1,106 @@
+name: Windows RDP 6 Hours - Paste Token When Running
+
+on:
+  workflow_dispatch:
+    inputs:
+      tailscale_token:
+        description: 'Paste your Tailscale Auth Key here (tskey-auth-...)'
+        required: true
+        type: string
+      rdp_password:
+        description: 'Custom RDP Password (optional)'
+        required: false
+        default: 'P@ssw0rd123!'
+        type: string
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  RDP_USER: runneradmin
+  RDP_PASS: ${{ inputs.rdp_password }}
+
+jobs:
+  windows-rdp:
+    runs-on: windows-latest
+    timeout-minutes: 360
+
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v4
+
+    - name: Download Tailscale
+      run: |
+        Write-Host "Downloading Tailscale..."
+        Invoke-WebRequest https://pkgs.tailscale.com/stable/tailscale-setup-1.62.0.exe -OutFile tailscale-setup.exe
+        Write-Host "Download completed"
+      shell: powershell
+
+    - name: Install Tailscale
+      run: |
+        Write-Host "Installing Tailscale..."
+        .\tailscale-setup.exe /install /quiet
+        Start-Sleep -Seconds 30
+        Write-Host "Installation completed"
+      shell: powershell
+
+    - name: Authenticate Tailscale
+      run: |
+        Write-Host "Authenticating with Tailscale..."
+        $token = "${{ inputs.tailscale_token }}"
+        if (-not $token) { Write-Error "Token is empty - paste your Tailscale Auth Key when you run the workflow"; exit 1 }
+        $env:PATH = "$env:PATH;C:\Program Files\Tailscale"
+        & "C:\Program Files\Tailscale\tailscale.exe" up --authkey=$token --hostname="github-rdp-$env:GITHUB_RUN_ID" --accept-routes
+        Write-Host "Tailscale connection established"
+      shell: powershell
+
+    - name: Enable Remote Desktop
+      run: |
+        Write-Host "Enabling Remote Desktop..."
+        Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -name "fDenyTSConnections" -Value 0
+        Enable-NetFirewallRule -DisplayGroup "Remote Desktop"
+        Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -name "UserAuthentication" -Value 1
+        Set-LocalUser -Name "runneradmin" -Password (ConvertTo-SecureString -AsPlainText "$env:RDP_PASS" -Force)
+        Write-Host "Remote Desktop enabled successfully"
+        Write-Host "Username: $env:RDP_USER"
+        Write-Host "Password: $env:RDP_PASS"
+      shell: powershell
+
+    - name: Get Tailscale IP and Display Connection Info
+      run: |
+        Write-Host "Getting Tailscale IP address..."
+        $env:PATH = "$env:PATH;C:\Program Files\Tailscale"
+        $tailscaleIP = & "C:\Program Files\Tailscale\tailscale.exe" ip -4
+        Write-Host "=========================================="
+        Write-Host "TAILSCALE RDP CONNECTION ESTABLISHED!"
+        Write-Host "Tailscale IP: $tailscaleIP"
+        Write-Host "Username: $env:RDP_USER"
+        Write-Host "Password: $env:RDP_PASS"
+        Write-Host "Session will remain active for up to 6 hours."
+        Write-Host "=========================================="
+        Write-Host "How to connect:"
+        Write-Host "1. Install Tailscale on your device from tailscale.com"
+        Write-Host "2. Login with the same account you used for this setup"
+        Write-Host "3. Open Remote Desktop Connection"
+        Write-Host "4. Connect to: $tailscaleIP"
+        Write-Host "5. Use the credentials above"
+      shell: powershell
+
+    - name: Keep Session Alive
+      run: |
+        Write-Host "Keeping Tailscale RDP session alive for up to 6 hours..."
+        $endTime = (Get-Date).AddHours(6)
+        while ((Get-Date) -lt $endTime) {
+            Write-Host "Tailscale RDP active - $(Get-Date) - Time remaining: $(($endTime - (Get-Date)).ToString('hh\:mm\:ss'))"
+            $env:PATH = "$env:PATH;C:\Program Files\Tailscale"
+            $tailscaleStatus = & "C:\Program Files\Tailscale\tailscale.exe" status --json 2>$null
+            if ($tailscaleStatus) {
+                Write-Host "Tailscale connection healthy"
+            } else {
+                Write-Host "Warning: Tailscale connection issue detected"
+            }
+            Start-Sleep -Seconds 300
+        }
+        Write-Host "Session timeout reached. Ending Tailscale RDP session."
+      shell: powershell

@@ -1,0 +1,27 @@
+name: Windows RDP with Pinggy - No Secret Needed
+
+on:
+  workflow_dispatch:
+
+jobs:
+  windows-rdp:
+    runs-on: windows-latest
+    timeout-minutes: 55
+
+    steps:
+    - name: Enable Remote Desktop
+      run: |
+        Write-Host "Enabling Remote Desktop..."
+        Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -Name "fDenyTSConnections" -Value 0
+        Enable-NetFirewallRule -DisplayGroup "Remote Desktop"
+        Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -Name "UserAuthentication" -Value 0
+        Set-LocalUser -Name "runneradmin" -Password (ConvertTo-SecureString -AsPlainText "P@ssw0rd123!" -Force)
+        Write-Host "RDP enabled - Username: runneradmin / Password: P@ssw0rd123!"
+      shell: powershell
+
+    - name: Start Pinggy Tunnel for RDP
+      run: |
+        Write-Host "Starting Pinggy tunnel..."
+        Write-Host "Wait for the tcp:// address below, then connect with RDP"
+        ssh -p 443 -R0:localhost:3389 -o StrictHostKeyChecking=no -o ServerAliveInterval=30 a.pinggy.io
+      shell: powershell
